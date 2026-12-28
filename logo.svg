@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="512" viewBox="0 0 320 256">
+  <title>Firecrawl exporter — flame and pulse</title>
+  <defs>
+    <linearGradient id="heat" x2="0%" y2="100%">
+      <stop stop-color="#ffaf30"/><stop offset="1" stop-color="#ef4224"/>
+    </linearGradient>
+  </defs>
+  <g stroke="#231c22" stroke-linejoin="round" stroke-linecap="round">
+    <g fill="none" stroke-width="6">
+      <path d="M50 72h22l29 29M263 72h-20l-28 28M40 190h29l23-23M278 190h-28l-22-22"/>
+      <g fill="#ffbc45"><circle cx="48" cy="72" r="9"/><circle cx="265" cy="72" r="9"/><circle cx="38" cy="190" r="9"/><circle cx="280" cy="190" r="9"/></g>
+    </g>
+    <path stroke-width="8" fill="url(#heat)" d="M160 238C92 238 55 177 81 119Q94 93 98 68Q123 84 120 111C129 83 165 65 144 13Q206 40 200 106Q219 95 217 70C270 139 254 234 160 238Z"/>
+    <path stroke-width="6" fill="#fff1cd" d="M160 238C101 235 108 182 131 159Q131 181 145 185C137 156 168 143 163 112C219 162 226 231 160 238Z"/>
+    <path id="pulse" fill="none" stroke-width="19" d="M23 140H100L114 126L131 153L153 91L180 185L200 127L212 140H297"/>
+    <path fill="none" stroke="#fffaf2" stroke-width="7" d="M23 140H100L114 126L131 153L153 91L180 185L200 127L212 140H297"/>
+    <g fill="#ff702a" stroke-width="6"><circle cx="20" cy="140" r="11"/><circle cx="300" cy="140" r="11"/></g>
+  </g>
+</svg>
