@@ -1,0 +1,18 @@
+groups:
+  - name: firecrawl
+    rules:
+      - alert: FirecrawlExporterDown
+        expr: up{job="firecrawl"} == 0 or absent(up{job="firecrawl"})
+        for: 2m
+        annotations:
+          summary: Firecrawl exporter unavailable
+      - alert: FirecrawlProbeFailed
+        expr: firecrawl_probe_success{job="firecrawl"} == 0
+        for: 6m
+        annotations:
+          summary: 'Firecrawl {{ $labels.probe }} failed on {{ $labels.instance }}'
+      - alert: FirecrawlProbeStale
+        expr: time() - firecrawl_probe_timestamp_seconds{job="firecrawl"} > 660
+        for: 1m
+        annotations:
+          summary: 'No recent {{ $labels.probe }} result on {{ $labels.instance }}'

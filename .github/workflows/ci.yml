@@ -1,0 +1,18 @@
+name: CI
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.27.x'
+      - run: test -z "$(gofmt -l .)"
+      - run: go vet ./...
+      - run: go test -race -cover ./...
+      - run: CGO_ENABLED=0 GOARCH=arm64 go build ./...
+      - run: docker build -t firecrawl-exporter:test .
+      - run: docker run --rm --entrypoint /bin/promtool -v "$PWD/examples:/rules:ro" prom/prometheus:v3.9.1 check rules /rules/alerts.yml
