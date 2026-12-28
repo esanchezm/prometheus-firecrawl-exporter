@@ -1,0 +1,15 @@
+# Pass with -config config.yml.example. Flags override environment, then YAML.
+# Set FIRECRAWL_API_KEY only in the environment.
+api: http://127.0.0.1:3002
+interval: 5m
+timeout: 30s
+# Native default: 127.0.0.1:9716; container default: :9716
+# listen: "127.0.0.1:9716"
+
+# Optional probes (may incur charges):
+# scrape-url: https://example.com
+# expect: Example Domain
+# js-url: https://example.org/render-test
+# js-expect: rendered-marker
+# search: Firecrawl documentation
+# playwright: http://playwright:3000

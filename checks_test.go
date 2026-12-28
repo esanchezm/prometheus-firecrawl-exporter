@@ -14,6 +14,8 @@ func TestChecks(t *testing.T) {
 		ok               bool
 	}{
 		{"readiness", "/v0/health/readiness", `{"status":"ok"}`, true},
+		{"readiness", "/v0/health/readiness", `not JSON`, false},
+		{"scrape", "/v2/scrape", `{"success":false}`, false},
 		{"search", "/v2/search", `{"success":true,"data":{"web":[{"url":"https://example.org"}]}}`, true},
 		{"search", "/v2/search", `{"success":true,"data":{}}`, false},
 		{"playwright", "/health", `{"status":"healthy","activePages":0,"maxConcurrentPages":2}`, true},
