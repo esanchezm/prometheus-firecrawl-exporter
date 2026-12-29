@@ -1,0 +1,330 @@
+# Run with: promtool test rules examples/alerts.test.yml
+# Each alert is checked one evaluation before its hold ends and again when it ends.
+rule_files: [alerts.yml]
+evaluation_interval: 30s
+
+tests:
+  - name: First result arrives within the grace period
+    interval: 30s
+    input_series:
+      - series: 'up{job="firecrawl", instance="a"}'
+        values: '1x20'
+      - series: 'firecrawl_probe_enabled{job="firecrawl", instance="a", probe="readiness"}'
+        values: '1x20'
+      - series: 'firecrawl_probe_timestamp_seconds{job="firecrawl", instance="a", probe="readiness"}'
+        values: '_x3 90x17'
+    alert_rule_test:
+      - eval_time: 1m30s
+        alertname: FirecrawlProbeMissing
+      - eval_time: 2m
+        alertname: FirecrawlProbeMissing
+      - eval_time: 5m
+        alertname: FirecrawlProbeMissing
+
+  - name: One probe missing on one of two instances
+    interval: 30s
+    input_series:
+      - series: 'up{job="firecrawl", instance="a"}'
+        values: '1x20'
+      - series: 'up{job="firecrawl", instance="b"}'
+        values: '1x20'
+      - series: 'firecrawl_probe_enabled{job="firecrawl", instance="a", probe="readiness"}'
+        values: '1x20'
+      - series: 'firecrawl_probe_timestamp_seconds{job="firecrawl", instance="a", probe="readiness"}'
+        values: '0x20'
+      - series: 'firecrawl_probe_enabled{job="firecrawl", instance="a", probe="scrape"}'
+        values: '1x20'
+      - series: 'firecrawl_probe_timestamp_seconds{job="firecrawl", instance="a", probe="scrape"}'
+        values: '0x20'
+      - series: 'firecrawl_probe_enabled{job="firecrawl", instance="b", probe="readiness"}'
+        values: '1x20'
+      - series: 'firecrawl_probe_timestamp_seconds{job="firecrawl", instance="b", probe="readiness"}'
+        values: '0x20'
+      - series: 'firecrawl_probe_enabled{job="firecrawl", instance="b", probe="scrape"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 1m30s
+        alertname: FirecrawlProbeMissing
+      - eval_time: 2m
+        alertname: FirecrawlProbeMissing
+        exp_alerts:
+          - exp_labels: {job: firecrawl, instance: b, probe: scrape}
+            exp_annotations: {summary: 'Firecrawl scrape has not reported yet on b'}
+
+  - name: Disabled probes and versions without the enabled metric stay silent
+    interval: 30s
+    input_series:
+      - series: 'up{job="firecrawl", instance="a"}'
+        values: '1x40'
+      - series: 'firecrawl_probe_timestamp_seconds{job="firecrawl", instance="a", probe="readiness"}'
+        values: '0+30x40'
+      - series: 'firecrawl_probe_success{job="firecrawl", instance="a", probe="readiness"}'
+        values: '1x40'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: FirecrawlProbeMissing
+      - eval_time: 10m
+        alertname: FirecrawlProbeStale
+      - eval_time: 10m
+        alertname: FirecrawlProbeFailed
+      - eval_time: 10m
+        alertname: FirecrawlExporterDown
+      - eval_time: 20m
+        alertname: FirecrawlProbeMissing
+      - eval_time: 20m
+        alertname: FirecrawlProbeStale
+      - eval_time: 20m
+        alertname: FirecrawlProbeFailed
+      - eval_time: 20m
+        alertname: FirecrawlExporterDown
+
+  - name: Exporter down
+    interval: 30s
+    input_series:
+      - series: 'up{job="firecrawl", instance="a"}'
+        values: '1x2 0x20'
+      - series: 'firecrawl_probe_enabled{job="firecrawl", instance="a", probe="readiness"}'
+        values: '1x2 stale'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: FirecrawlExporterDown
+      - eval_time: 3m30s
+        alertname: FirecrawlExporterDown
+        exp_alerts:
+          - exp_labels: {job: firecrawl, instance: a}
+            exp_annotations: {summary: 'Firecrawl exporter unavailable'}
+      - eval_time: 10m
+        alertname: FirecrawlProbeMissing
+
+  - name: Job absent
+    interval: 30s
+    input_series: []
+    alert_rule_test:
+      - eval_time: 1m30s
+        alertname: FirecrawlExporterDown
+      - eval_time: 2m
+        alertname: FirecrawlExporterDown
+        exp_alerts:
+          - exp_labels: {job: firecrawl}
+            exp_annotations: {summary: 'Firecrawl exporter unavailable'}
+
+  - name: Sustained failure and recovery
+    interval: 30s
+    input_series:
+      - series: 'up{job="firecrawl", instance="a"}'
+        values: '1x40'
+      - series: 'firecrawl_probe_success{job="firecrawl", instance="a", probe="readiness"}'
+        values: '0x20 1x20'
+    alert_rule_test:
+      - eval_time: 5m30s
+        alertname: FirecrawlProbeFailed
+      - eval_time: 6m
+        alertname: FirecrawlProbeFailed
+        exp_alerts:
+          - exp_labels: {job: firecrawl, instance: a, probe: readiness}
+            exp_annotations: {summary: 'Firecrawl readiness failed on a'}
+      - eval_time: 10m
+        alertname: FirecrawlProbeFailed
+        exp_alerts:
+          - exp_labels: {job: firecrawl, instance: a, probe: readiness}
+            exp_annotations: {summary: 'Firecrawl readiness failed on a'}
+      - eval_time: 10m30s
+        alertname: FirecrawlProbeFailed
+
+  - name: Stale result
+    interval: 30s
+    input_series:
+      - series: 'up{job="firecrawl", instance="a"}'
+        values: '1x40'
+      - series: 'firecrawl_probe_enabled{job="firecrawl", instance="a", probe="readiness"}'
+        values: '1x40'
+      - series: 'firecrawl_probe_timestamp_seconds{job="firecrawl", instance="a", probe="readiness"}'
+        values: '0x40'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: FirecrawlProbeStale
+      - eval_time: 12m30s
+        alertname: FirecrawlProbeStale
+        exp_alerts:
+          - exp_labels: {job: firecrawl, instance: a, probe: readiness}
+            exp_annotations: {summary: 'No recent readiness result on a'}
+      - eval_time: 12m30s
+        alertname: FirecrawlProbeMissing
+
+  - name: Restart drops the results until the first new one
+    interval: 30s
+    input_series:
+      - series: 'up{job="firecrawl", instance="a"}'
+        values: '1x40'
+      - series: 'firecrawl_probe_enabled{job="firecrawl", instance="a", probe="readiness"}'
+        values: '1x40'
+      - series: 'firecrawl_probe_timestamp_seconds{job="firecrawl", instance="a", probe="readiness"}'
+        values: '0x10 stale _x9 600x20'
+    alert_rule_test:
+      - eval_time: 7m
+        alertname: FirecrawlProbeMissing
+      - eval_time: 7m30s
+        alertname: FirecrawlProbeMissing
+        exp_alerts:
+          - exp_labels: {job: firecrawl, instance: a, probe: readiness}
+            exp_annotations: {summary: 'Firecrawl readiness has not reported yet on a'}
+      - eval_time: 10m30s
+        alertname: FirecrawlProbeMissing
+      - eval_time: 15m
+        alertname: FirecrawlProbeStale
+
+  - name: A 15 minute interval needs a higher stale threshold
+    interval: 30s
+    input_series:
+      - series: 'up{job="firecrawl", instance="a"}'
+        values: '1x70'
+      - series: 'firecrawl_probe_timestamp_seconds{job="firecrawl", instance="a", probe="readiness"}'
+        values: '0x30 930x40'
+    alert_rule_test:
+      - eval_time: 12m30s
+        alertname: FirecrawlProbeStale
+        exp_alerts:
+          - exp_labels: {job: firecrawl, instance: a, probe: readiness}
+            exp_annotations: {summary: 'No recent readiness result on a'}
+      - eval_time: 15m30s
+        alertname: FirecrawlProbeStale
+
+  - name: A 1 minute interval stays below the threshold
+    interval: 30s
+    input_series:
+      - series: 'up{job="firecrawl", instance="a"}'
+        values: '1x60'
+      - series: 'firecrawl_probe_timestamp_seconds{job="firecrawl", instance="a", probe="readiness"}'
+        values: '0x2 90x2 180x2 270x2 360x2 450x2 540x2 630x2 720x2 810x2 900x2 990x2 1080x2 1170x2 1260x2 1350x2 1440x2 1530x2 1620x2 1710x2'
+    alert_rule_test:
+      - eval_time: 12m30s
+        alertname: FirecrawlProbeStale
+      - eval_time: 25m
+        alertname: FirecrawlProbeStale
+
+  - name: Dashboard counts with all five probes
+    interval: 30s
+    input_series:
+      - series: 'up{job="firecrawl", instance="a"}'
+        values: '1x20'
+      - series: 'firecrawl_probe_enabled{job="firecrawl", instance="a", probe="readiness"}'
+        values: '1x20'
+      - series: 'firecrawl_probe_enabled{job="firecrawl", instance="a", probe="scrape"}'
+        values: '1x20'
+      - series: 'firecrawl_probe_enabled{job="firecrawl", instance="a", probe="javascript"}'
+        values: '1x20'
+      - series: 'firecrawl_probe_enabled{job="firecrawl", instance="a", probe="search"}'
+        values: '1x20'
+      - series: 'firecrawl_probe_enabled{job="firecrawl", instance="a", probe="playwright"}'
+        values: '1x20'
+      - series: 'firecrawl_probe_timestamp_seconds{job="firecrawl", instance="a", probe="readiness"}'
+        values: '_ 30x19'
+      - series: 'firecrawl_probe_success{job="firecrawl", instance="a", probe="readiness"}'
+        values: '_ 1x19'
+      - series: 'firecrawl_probe_timestamp_seconds{job="firecrawl", instance="a", probe="scrape"}'
+        values: '_ 30x19'
+      - series: 'firecrawl_probe_success{job="firecrawl", instance="a", probe="scrape"}'
+        values: '_ 1x19'
+      - series: 'firecrawl_probe_timestamp_seconds{job="firecrawl", instance="a", probe="javascript"}'
+        values: '_ 30x19'
+      - series: 'firecrawl_probe_success{job="firecrawl", instance="a", probe="javascript"}'
+        values: '_ 0x19'
+      - series: 'firecrawl_probe_timestamp_seconds{job="firecrawl", instance="a", probe="search"}'
+        values: '_ 30x19'
+      - series: 'firecrawl_probe_success{job="firecrawl", instance="a", probe="search"}'
+        values: '_ 1x19'
+    promql_expr_test:
+      - expr: 'sum(firecrawl_probe_enabled{job="firecrawl",instance="a"})'
+        eval_time: 0
+        exp_samples: [{labels: '{}', value: 5}]
+      - expr: 'sum(firecrawl_probe_success{job="firecrawl",instance="a"}) or 0 * sum(firecrawl_probe_enabled{job="firecrawl",instance="a"})'
+        eval_time: 0
+        exp_samples: [{labels: '{}', value: 0}]
+      - expr: 'sum(1 - firecrawl_probe_success{job="firecrawl",instance="a"}) or 0 * sum(firecrawl_probe_enabled{job="firecrawl",instance="a"})'
+        eval_time: 0
+        exp_samples: [{labels: '{}', value: 0}]
+      - expr: 'sum(firecrawl_probe_enabled{job="firecrawl",instance="a"}) - (count(firecrawl_probe_timestamp_seconds{job="firecrawl",instance="a"}) or vector(0))'
+        eval_time: 0
+        exp_samples: [{labels: '{}', value: 5}]
+      - expr: 'sum(firecrawl_probe_enabled{job="firecrawl",instance="a"})'
+        eval_time: 1m
+        exp_samples: [{labels: '{}', value: 5}]
+      - expr: 'sum(firecrawl_probe_success{job="firecrawl",instance="a"}) or 0 * sum(firecrawl_probe_enabled{job="firecrawl",instance="a"})'
+        eval_time: 1m
+        exp_samples: [{labels: '{}', value: 3}]
+      - expr: 'sum(1 - firecrawl_probe_success{job="firecrawl",instance="a"}) or 0 * sum(firecrawl_probe_enabled{job="firecrawl",instance="a"})'
+        eval_time: 1m
+        exp_samples: [{labels: '{}', value: 1}]
+      - expr: 'sum(firecrawl_probe_enabled{job="firecrawl",instance="a"}) - (count(firecrawl_probe_timestamp_seconds{job="firecrawl",instance="a"}) or vector(0))'
+        eval_time: 1m
+        exp_samples: [{labels: '{}', value: 1}]
+
+  - name: Dashboard counts with readiness alone
+    interval: 30s
+    input_series:
+      - series: 'up{job="firecrawl", instance="a"}'
+        values: '1x20'
+      - series: 'firecrawl_probe_enabled{job="firecrawl", instance="a", probe="readiness"}'
+        values: '1x20'
+      - series: 'firecrawl_probe_timestamp_seconds{job="firecrawl", instance="a", probe="readiness"}'
+        values: '_ 30x19'
+      - series: 'firecrawl_probe_success{job="firecrawl", instance="a", probe="readiness"}'
+        values: '_ 1x19'
+    promql_expr_test:
+      - expr: 'sum(firecrawl_probe_enabled{job="firecrawl",instance="a"}) - (count(firecrawl_probe_timestamp_seconds{job="firecrawl",instance="a"}) or vector(0))'
+        eval_time: 0
+        exp_samples: [{labels: '{}', value: 1}]
+      - expr: 'sum(firecrawl_probe_enabled{job="firecrawl",instance="a"})'
+        eval_time: 1m
+        exp_samples: [{labels: '{}', value: 1}]
+      - expr: 'sum(firecrawl_probe_success{job="firecrawl",instance="a"}) or 0 * sum(firecrawl_probe_enabled{job="firecrawl",instance="a"})'
+        eval_time: 1m
+        exp_samples: [{labels: '{}', value: 1}]
+      - expr: 'sum(1 - firecrawl_probe_success{job="firecrawl",instance="a"}) or 0 * sum(firecrawl_probe_enabled{job="firecrawl",instance="a"})'
+        eval_time: 1m
+        exp_samples: [{labels: '{}', value: 0}]
+      - expr: 'sum(firecrawl_probe_enabled{job="firecrawl",instance="a"}) - (count(firecrawl_probe_timestamp_seconds{job="firecrawl",instance="a"}) or vector(0))'
+        eval_time: 1m
+        exp_samples: [{labels: '{}', value: 0}]
+
+  - name: Dashboard has no counts while the exporter is down
+    interval: 30s
+    input_series:
+      - series: 'up{job="firecrawl", instance="a"}'
+        values: '1x2 0x20'
+      - series: 'firecrawl_probe_enabled{job="firecrawl", instance="a", probe="readiness"}'
+        values: '1x2 stale'
+      - series: 'firecrawl_probe_timestamp_seconds{job="firecrawl", instance="a", probe="readiness"}'
+        values: '0x2 stale'
+      - series: 'firecrawl_probe_success{job="firecrawl", instance="a", probe="readiness"}'
+        values: '1x2 stale'
+    promql_expr_test:
+      - expr: 'sum(firecrawl_probe_enabled{job="firecrawl",instance="a"})'
+        eval_time: 3m
+      - expr: 'sum(firecrawl_probe_success{job="firecrawl",instance="a"}) or 0 * sum(firecrawl_probe_enabled{job="firecrawl",instance="a"})'
+        eval_time: 3m
+      - expr: 'sum(1 - firecrawl_probe_success{job="firecrawl",instance="a"}) or 0 * sum(firecrawl_probe_enabled{job="firecrawl",instance="a"})'
+        eval_time: 3m
+      - expr: 'sum(firecrawl_probe_enabled{job="firecrawl",instance="a"}) - (count(firecrawl_probe_timestamp_seconds{job="firecrawl",instance="a"}) or vector(0))'
+        eval_time: 3m
+
+  - name: Dashboard with a version that lacks the enabled metric
+    interval: 30s
+    input_series:
+      - series: 'up{job="firecrawl", instance="a"}'
+        values: '1x20'
+      - series: 'firecrawl_probe_timestamp_seconds{job="firecrawl", instance="a", probe="readiness"}'
+        values: '0x20'
+      - series: 'firecrawl_probe_success{job="firecrawl", instance="a", probe="readiness"}'
+        values: '1x20'
+    promql_expr_test:
+      - expr: 'sum(firecrawl_probe_enabled{job="firecrawl",instance="a"})'
+        eval_time: 1m
+      - expr: 'sum(firecrawl_probe_enabled{job="firecrawl",instance="a"}) - (count(firecrawl_probe_timestamp_seconds{job="firecrawl",instance="a"}) or vector(0))'
+        eval_time: 1m
+      - expr: 'sum(firecrawl_probe_success{job="firecrawl",instance="a"}) or 0 * sum(firecrawl_probe_enabled{job="firecrawl",instance="a"})'
+        eval_time: 1m
+        exp_samples: [{labels: '{}', value: 1}]
+      - expr: 'sum(1 - firecrawl_probe_success{job="firecrawl",instance="a"}) or 0 * sum(firecrawl_probe_enabled{job="firecrawl",instance="a"})'
+        eval_time: 1m
+        exp_samples: [{labels: '{}', value: 0}]

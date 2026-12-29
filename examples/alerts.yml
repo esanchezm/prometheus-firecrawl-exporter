@@ -11,6 +11,20 @@ groups:
         for: 6m
         annotations:
           summary: 'Firecrawl {{ $labels.probe }} failed on {{ $labels.instance }}'
+      # Enabled, but no result since the exporter started. The hold must exceed the
+      # request timeout plus one scrape and one evaluation interval.
+      - alert: FirecrawlProbeMissing
+        expr: |
+          (
+            firecrawl_probe_enabled{job="firecrawl"} == 1
+            unless on (job, instance, probe)
+            firecrawl_probe_timestamp_seconds{job="firecrawl"}
+          )
+          and on (job, instance) (up{job="firecrawl"} == 1)
+        for: 2m
+        annotations:
+          summary: 'Firecrawl {{ $labels.probe }} has not reported yet on {{ $labels.instance }}'
+      # Two default cycles: 2 x (300 s interval + 30 s timeout).
       - alert: FirecrawlProbeStale
         expr: time() - firecrawl_probe_timestamp_seconds{job="firecrawl"} > 660
         for: 1m

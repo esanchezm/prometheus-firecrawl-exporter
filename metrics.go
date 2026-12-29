@@ -1,11 +1,13 @@
 package main
 
 import (
-	"github.com/prometheus/client_golang/prometheus"
-	"github.com/prometheus/client_golang/prometheus/promhttp"
+	"log"
 	"net/http"
 	"sync"
 	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
 type sample struct {
@@ -17,11 +19,16 @@ type sample struct {
 type metrics struct {
 	mu      sync.RWMutex
 	latest  map[string]sample
+	enabled []string // Fixed before the workers start.
 	handler http.Handler
+	log     *log.Logger
 }
 
-func newMetrics() *metrics {
-	m := &metrics{latest: make(map[string]sample)}
+func newMetrics(checks ...check) *metrics {
+	m := &metrics{latest: make(map[string]sample), log: log.Default()}
+	for _, c := range checks {
+		m.enabled = append(m.enabled, c.kind)
+	}
 	reg := prometheus.NewRegistry()
 	reg.MustRegister(m)
 	m.handler = promhttp.HandlerFor(reg, promhttp.HandlerOpts{})
@@ -45,6 +52,7 @@ func desc(name, help string) *prometheus.Desc {
 }
 
 var (
+	enabled  = desc("enabled", "Always 1 for each configured probe, even before its first result.")
 	success  = desc("success", "Whether the last completed probe passed.")
 	duration = desc("duration_seconds", "Elapsed time of the last probe in seconds.")
 	status   = desc("http_status_code", "Endpoint HTTP response code, or zero without a response.")
@@ -56,13 +64,16 @@ var (
 )
 
 func (m *metrics) Describe(ch chan<- *prometheus.Desc) {
-	for _, d := range []*prometheus.Desc{success, duration, status, finished, runs, failures, active, capacity} {
+	for _, d := range []*prometheus.Desc{enabled, success, duration, status, finished, runs, failures, active, capacity} {
 		ch <- d
 	}
 }
 func (m *metrics) Collect(ch chan<- prometheus.Metric) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
+	for _, k := range m.enabled {
+		ch <- prometheus.MustNewConstMetric(enabled, prometheus.GaugeValue, 1, k)
+	}
 	for k, s := range m.latest {
 		pass := 0.
 		if s.ok {
@@ -73,7 +84,7 @@ func (m *metrics) Collect(ch chan<- prometheus.Metric) {
 		}
 		ch <- prometheus.MustNewConstMetric(runs, prometheus.CounterValue, float64(s.runs), k)
 		ch <- prometheus.MustNewConstMetric(failures, prometheus.CounterValue, float64(s.failures), k)
-		if k == "playwright" && s.capacity > 0 {
+		if k == kindPlaywright && s.capacity > 0 {
 			ch <- prometheus.MustNewConstMetric(active, prometheus.GaugeValue, float64(s.active))
 			ch <- prometheus.MustNewConstMetric(capacity, prometheus.GaugeValue, float64(s.capacity))
 		}

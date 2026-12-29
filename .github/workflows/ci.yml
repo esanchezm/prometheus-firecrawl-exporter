@@ -7,16 +7,130 @@ on:
 permissions:
   contents: read
 jobs:
-  test:
+  go:
+    name: Go (${{ matrix.name }})
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: minimum
+            version-file: go.mod
+          - name: release
+            version: '1.27.x'
+    env:
+      GOTOOLCHAIN: local # Fail instead of downloading a newer Go.
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-go@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version: ${{ matrix.version }}
+          go-version-file: ${{ matrix.version-file }}
+      - run: go version
+      - if: matrix.name == 'minimum'
+        run: go test -shuffle=on ./...
+      - if: matrix.name == 'release'
+        run: |
+          files=$(gofmt -l .)
+          if [ -n "$files" ]; then
+            printf 'Run gofmt on:\n%s\n' "$files"
+            exit 1
+          fi
+          go mod tidy -diff
+          go mod verify
+          go vet ./...
+          go test -race -shuffle=on -cover ./...
+          CGO_ENABLED=0 GOARCH=arm64 go build -o "$RUNNER_TEMP/exporter-arm64" .
+
+  packaging:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version: '1.27.x'
-      - run: test -z "$(gofmt -l .)"
-      - run: go vet ./...
-      - run: go test -race -cover ./...
-      - run: CGO_ENABLED=0 GOARCH=arm64 go build ./...
-      - run: docker build -t firecrawl-exporter:test .
-      - run: docker run --rm --entrypoint /bin/promtool -v "$PWD/examples:/rules:ro" prom/prometheus:v3.9.1 check rules /rules/alerts.yml
+      - run: |
+          go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+          go install github.com/google/go-containerregistry/cmd/crane@v0.22.1
+      - run: actionlint
+      - run: shellcheck scripts/*.sh
+      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          version: v2.20.7
+          args: check
+      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          version: v2.20.7
+          args: release --snapshot --clean
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          platforms: arm64
+      - run: scripts/check-archives.sh dist "$(jq -r .version dist/metadata.json)" "$(git rev-parse HEAD)"
+        env:
+          RUN_ARCHES: amd64 arm64
+      - run: scripts/test-release.sh
+
+  container:
+    name: Container (${{ matrix.platform }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux/amd64
+            runner: ubuntu-latest
+          - platform: linux/arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    env:
+      PLATFORM: ${{ matrix.platform }}
+      VERSION: 0.0.0-ci
+      REVISION: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - run: |
+          docker buildx build --platform "$PLATFORM" --load -t firecrawl-exporter:test \
+            --build-arg VERSION="$VERSION" --build-arg REVISION="$REVISION" .
+      - run: scripts/smoke-image.sh firecrawl-exporter:test "$PLATFORM"
+      # Releases cross-compile both platforms on amd64. No emulator is installed here.
+      - if: matrix.platform == 'linux/amd64'
+        run: docker buildx build --platform linux/amd64,linux/arm64 --output "type=oci,dest=$RUNNER_TEMP/images.tar" .
+
+  monitoring:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - run: scripts/check-dashboard.sh
+      - run: scripts/test-dashboard.sh
+      - env:
+          PROMETHEUS: docker.io/prom/prometheus:v3.9.1@sha256:1f0f50f06acaceb0f5670d2c8a658a599affe7b0d8e78b898c1035653849a702
+        run: |
+          promtool() { docker run --rm --entrypoint /bin/promtool -v "$PWD/examples:/rules:ro" "$PROMETHEUS" "$@"; }
+          promtool check rules /rules/alerts.yml
+          promtool test rules /rules/alerts.test.yml
+
+  # A single name to require in branch protection.
+  test:
+    needs: [go, packaging, container, monitoring]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          echo "$RESULTS"
+          [ "$RESULTS" = "success success success success" ]
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}

@@ -42,7 +42,7 @@
       "gridPos": {
         "x": 0,
         "y": 1,
-        "w": 5,
+        "w": 4,
         "h": 4
       },
       "fieldConfig": {
@@ -112,18 +112,18 @@
       ]
     },
     {
-      "title": "Passing checks",
-      "description": "Number of latest results that passed. Disabled or pending checks are not counted.",
-      "id": 3,
+      "title": "Enabled checks",
+      "description": "Checks in the exporter configuration. No sample if the exporter is down or too old to report them.",
+      "id": 14,
       "type": "stat",
       "datasource": {
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
       },
       "gridPos": {
-        "x": 5,
+        "x": 4,
         "y": 1,
-        "w": 4,
+        "w": 3,
         "h": 4
       },
       "fieldConfig": {
@@ -166,7 +166,69 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "sum(firecrawl_probe_success{job=\"$job\",instance=\"$instance\"})",
+          "expr": "sum(firecrawl_probe_enabled{job=\"$job\",instance=\"$instance\"})",
+          "instant": true,
+          "range": false,
+          "legendFormat": "Enabled"
+        }
+      ]
+    },
+    {
+      "title": "Passing checks",
+      "description": "Number of latest results that passed. Pending checks have their own panel.",
+      "id": 3,
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "x": 7,
+        "y": 1,
+        "w": 3,
+        "h": 4
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "blue"
+              }
+            ]
+          },
+          "noValue": "No sample"
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "orientation": "auto",
+        "wideLayout": false,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false,
+          "fields": ""
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "sum(firecrawl_probe_success{job=\"$job\",instance=\"$instance\"}) or 0 * sum(firecrawl_probe_enabled{job=\"$job\",instance=\"$instance\"})",
           "instant": true,
           "range": false,
           "legendFormat": "Passing"
@@ -183,9 +245,9 @@
         "uid": "${DS_PROMETHEUS}"
       },
       "gridPos": {
-        "x": 9,
+        "x": 10,
         "y": 1,
-        "w": 5,
+        "w": 3,
         "h": 4
       },
       "fieldConfig": {
@@ -232,10 +294,76 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "sum(1 - firecrawl_probe_success{job=\"$job\",instance=\"$instance\"})",
+          "expr": "sum(1 - firecrawl_probe_success{job=\"$job\",instance=\"$instance\"}) or 0 * sum(firecrawl_probe_enabled{job=\"$job\",instance=\"$instance\"})",
           "instant": true,
           "range": false,
           "legendFormat": "Failing"
+        }
+      ]
+    },
+    {
+      "title": "Pending checks",
+      "description": "Enabled checks without a first result since the exporter started.",
+      "id": 15,
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "x": 13,
+        "y": 1,
+        "w": 3,
+        "h": 4
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "green"
+              },
+              {
+                "value": 1,
+                "color": "orange"
+              }
+            ]
+          },
+          "noValue": "No sample"
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value",
+        "orientation": "auto",
+        "wideLayout": false,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false,
+          "fields": ""
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "sum(firecrawl_probe_enabled{job=\"$job\",instance=\"$instance\"}) - (count(firecrawl_probe_timestamp_seconds{job=\"$job\",instance=\"$instance\"}) or vector(0))",
+          "instant": true,
+          "range": false,
+          "legendFormat": "Pending"
         }
       ]
     },
@@ -249,9 +377,9 @@
         "uid": "${DS_PROMETHEUS}"
       },
       "gridPos": {
-        "x": 14,
+        "x": 16,
         "y": 1,
-        "w": 5,
+        "w": 4,
         "h": 4
       },
       "fieldConfig": {
@@ -319,9 +447,9 @@
         "uid": "${DS_PROMETHEUS}"
       },
       "gridPos": {
-        "x": 19,
+        "x": 20,
         "y": 1,
-        "w": 5,
+        "w": 4,
         "h": 4
       },
       "fieldConfig": {

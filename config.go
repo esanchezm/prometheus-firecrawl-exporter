@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -34,9 +35,15 @@ var envNames = map[string]string{
 	"timeout":    "EXPORTER_TIMEOUT",
 }
 
+// errVersion reports that -version was given. Nothing else has been read or checked.
+var errVersion = errors.New("version requested")
+
 func parseConfig(args []string, lookup func(string) (string, bool)) (config, error) {
 	var c config
+	var interval, timeout string
 	fs := flag.NewFlagSet("exporter", flag.ContinueOnError)
+	fs.SetOutput(io.Discard) // Parse errors may quote values.
+	showVersion := fs.Bool("version", false, "Print version information and exit")
 	path := fs.String("config", "", "Path to a YAML configuration file")
 	fs.StringVar(&c.listen, "listen", defaultListen, "HTTP listen address")
 	fs.StringVar(&c.api, "api", "http://127.0.0.1:3002", "Firecrawl base URL")
@@ -46,11 +53,22 @@ func parseConfig(args []string, lookup func(string) (string, bool)) (config, err
 	fs.StringVar(&c.jsMarker, "js-expect", "", "Required rendered substring")
 	fs.StringVar(&c.query, "search", "", "Web search query")
 	fs.StringVar(&c.pw, "playwright", "", "Playwright service base URL")
-	fs.DurationVar(&c.interval, "interval", 5*time.Minute, "Delay between runs of each probe")
-	fs.DurationVar(&c.timeout, "timeout", 30*time.Second, "Deadline per request")
+	fs.StringVar(&interval, "interval", "5m", "Delay between runs of each probe as a `duration`")
+	fs.StringVar(&timeout, "timeout", "30s", "Deadline per request as a `duration`")
 
 	if err := fs.Parse(args); err != nil {
+		if err == flag.ErrHelp {
+			fs.SetOutput(os.Stderr)
+			fs.Usage()
+		} else if strings.HasPrefix(err.Error(), "bad flag syntax") {
+			err = errors.New("bad flag syntax, expected -name=value")
+		} else if strings.HasPrefix(err.Error(), "invalid boolean value") {
+			err = errors.New("-version does not take a value")
+		}
 		return config{}, err
+	}
+	if *showVersion {
+		return config{}, errVersion
 	}
 	if fs.NArg() != 0 {
 		return config{}, errors.New("unexpected positional arguments")
@@ -71,19 +89,30 @@ func parseConfig(args []string, lookup func(string) (string, bool)) (config, err
 			continue
 		}
 		value, ok := lookup(env)
-		source := env
 		if !ok {
 			value, ok = file[name]
-			source = name
 		}
 		if ok {
 			if err := fs.Set(name, value); err != nil {
-				return config{}, fmt.Errorf("%s: %w", source, err)
+				return config{}, settingError(name, "is invalid")
 			}
 		}
 	}
+	// Durations are parsed here because the flag package would quote bad values.
+	var err error
+	if c.interval, err = time.ParseDuration(interval); err != nil {
+		return config{}, settingError("interval", "must be a duration such as 5m")
+	}
+	if c.timeout, err = time.ParseDuration(timeout); err != nil {
+		return config{}, settingError("timeout", "must be a duration such as 30s")
+	}
 	c.key, _ = lookup("FIRECRAWL_API_KEY")
-	return c, c.validate()
+	if err := c.validate(); err != nil {
+		return config{}, err
+	}
+	c.api = strings.TrimRight(c.api, "/")
+	c.pw = strings.TrimRight(c.pw, "/")
+	return c, nil
 }
 
 func readConfig(path string) (map[string]string, error) {
@@ -95,6 +124,10 @@ func readConfig(path string) (map[string]string, error) {
 	dec := yaml.NewDecoder(f)
 	var doc yaml.Node
 	if err := dec.Decode(&doc); err != nil {
+		if strings.Contains(err.Error(), "unknown anchor") {
+			// The message quotes the value. An unquoted leading * makes it an alias.
+			return nil, errors.New("unknown YAML alias, quote values that start with *")
+		}
 		return nil, err
 	}
 	root := doc.Content[0]
@@ -121,46 +154,92 @@ func readConfig(path string) (map[string]string, error) {
 	return values, nil
 }
 
+// settingError never includes the value, which may hold a token or private URL.
+func settingError(name, constraint string) error {
+	return fmt.Errorf("%s (%s): %s", name, envNames[name], constraint)
+}
+
 func (c config) validate() error {
-	if c.interval <= 0 || c.timeout <= 0 {
-		return errors.New("expected positive durations")
+	if c.interval <= 0 {
+		return settingError("interval", "must be positive")
+	}
+	if c.timeout <= 0 {
+		return settingError("timeout", "must be positive")
 	}
 	if c.listen == "" {
-		return errors.New("missing listen address")
-	}
-	if (c.js == "") != (c.jsMarker == "") || (c.marker != "" && c.target == "") {
-		return errors.New("pair -js-url with -js-expect and use -expect only with -scrape-url")
+		return settingError("listen", "must not be empty")
 	}
 	if c.api == "" {
-		return errors.New("missing API URL")
+		return settingError("api", "must not be empty")
 	}
-	for _, addr := range []string{c.api, c.pw, c.target, c.js} {
-		if addr == "" {
+	for _, s := range []struct{ name, value string }{{"search", c.query}, {"expect", c.marker}, {"js-expect", c.jsMarker}} {
+		if s.value != "" && strings.TrimSpace(s.value) == "" {
+			return settingError(s.name, "must contain more than whitespace")
+		}
+	}
+	if c.js != "" && c.jsMarker == "" {
+		return settingError("js-expect", "is required with js-url")
+	}
+	if c.js == "" && c.jsMarker != "" {
+		return settingError("js-expect", "requires js-url")
+	}
+	if c.marker != "" && c.target == "" {
+		return settingError("expect", "requires scrape-url")
+	}
+	for _, s := range []struct {
+		name, value string
+		service     bool
+	}{{"api", c.api, true}, {"playwright", c.pw, true}, {"scrape-url", c.target, false}, {"js-url", c.js, false}} {
+		if s.value == "" {
 			continue
 		}
-		u, err := url.Parse(addr)
-		if err != nil || u.Hostname() == "" || u.User != nil || (u.Scheme != "https" && u.Scheme != "http") {
-			return errors.New("expected HTTP(S) URLs without credentials")
+		if problem := urlProblem(s.value); problem != "" {
+			return settingError(s.name, problem)
+		}
+		// Endpoint paths are appended to service bases, so nothing may follow the path.
+		if s.service && strings.ContainsAny(s.value, "?#") {
+			return settingError(s.name, "must not contain a query string or fragment")
 		}
 	}
 	return nil
 }
 
+func urlProblem(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "must be a valid URL"
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return "must use http or https"
+	}
+	if u.User != nil {
+		return "must not contain credentials"
+	}
+	if u.Hostname() == "" {
+		return "must include a hostname"
+	}
+	if port := u.Port(); port != "" || strings.HasSuffix(u.Host, ":") {
+		if n, err := strconv.ParseUint(port, 10, 16); err != nil || n == 0 {
+			return "must use a port between 1 and 65535"
+		}
+	}
+	return ""
+}
+
 func (c config) checks() []check {
-	base := strings.TrimRight(c.api, "/")
-	key := c.key
-	checks := []check{{kind: "readiness", base: base, key: key}}
+	base, key := c.api, c.key
+	checks := []check{{kind: kindReadiness, base: base, key: key}}
 	if c.target != "" {
-		checks = append(checks, check{"scrape", base, key, c.target, c.marker})
+		checks = append(checks, check{kind: kindScrape, base: base, key: key, target: c.target, marker: c.marker})
 	}
 	if c.js != "" {
-		checks = append(checks, check{"javascript", base, key, c.js, c.jsMarker})
+		checks = append(checks, check{kind: kindJavaScript, base: base, key: key, target: c.js, marker: c.jsMarker})
 	}
 	if c.query != "" {
-		checks = append(checks, check{"search", base, key, c.query, ""})
+		checks = append(checks, check{kind: kindSearch, base: base, key: key, target: c.query})
 	}
 	if c.pw != "" {
-		checks = append(checks, check{kind: "playwright", base: strings.TrimRight(c.pw, "/")})
+		checks = append(checks, check{kind: kindPlaywright, base: c.pw})
 	}
 	return checks
 }

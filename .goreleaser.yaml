@@ -7,13 +7,15 @@ builds:
     goos: [linux]
     goarch: [amd64, arm64]
     flags: [-trimpath]
-    ldflags: [-s -w]
+    ldflags:
+      - -s -w -X main.version={{ .Version }} -X main.revision={{ .FullCommit }}
 
 archives:
   - formats: [tar.gz]
     files:
       - LICENSE
       - README.md
+      - CHANGELOG.md
       - logo.png
       - examples/*
       - grafana/*
@@ -24,4 +26,10 @@ checksum:
   algorithm: sha256
 
 release:
+  # scripts/release.sh publishes the draft once the images are in place.
+  draft: true
+  replace_existing_draft: true
   prerelease: auto
+  make_latest: false
+  footer: |
+    See the [changelog](https://github.com/esanchezm/prometheus-firecrawl-exporter/blob/{{ .Tag }}/CHANGELOG.md) for upgrade notes.
